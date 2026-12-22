@@ -184,7 +184,7 @@ const fb=A.initializeApp({
   measurementId:"G-V9N0RB8PEE"
 });
 const auth=Au.getAuth(fb),db=F.getFirestore(fb);
-const UC_KEY="ca90ab9f5dfd1bb06cbf",UC_CDN="https://ucarecdn.com";
+const UC_KEY="ca90ab9f5dfd1bb06cbf",UC_SECRET="",UC_CDN="https://ucarecdn.com";
 const PRO_CODE="6226";
 const FREE_QUOTA_GB=25,PRO_QUOTA_GB=530;
 
@@ -386,7 +386,7 @@ function renderWidget(k){
     const docs=items.filter(i=>["doc","sheet","deck"].includes(i.type)).slice(0,4);
     return `<div class="panel">
       <div class="widget-head"><b>${ic("history")}Zuletzt bearbeitet</b></div>
-      ${docs.map(i=>`<div class="row">${ic(APPS[Object.keys(APPS).find(a=>APPS[a][3]===i.type)][1])}<span class="title" data-open="${i.id}" tabindex="0">${esc(i.title)}</span><small>${new Date(i.updated).toLocaleDateString("de-DE")}</small></div>`).join("")||'<small>Noch keine Dokumente erstellt.</small>'}
+      ${docs.map(i=>`<div class="row">${ic((APPS[Object.keys(APPS).find(a=>APPS[a][3]===i.type)]?.[1])||"file-text")}<span class="title" data-open="${i.id}" tabindex="0">${esc(i.title)}</span><small>${new Date(i.updated).toLocaleDateString("de-DE")}</small></div>`).join("")||'<small>Noch keine Dokumente erstellt.</small>'}
     </div>`;
   }
   if(k==="stats"){
@@ -466,7 +466,7 @@ function home(panel=false){
       setPrefs({widgets:w});
     };
   });
-  app.querySelectorAll("[data-app]").forEach(b=>b.onclick=()=>list(b.dataset.app));
+  app.querySelectorAll("[data-app]").forEach(b=>{b.type="button";b.onclick=e=>{e.preventDefault();list(b.dataset.app)}});
 
   const promoBtn=$("#promoBtn");
   if(promoBtn)promoBtn.onclick=()=>{
@@ -535,9 +535,9 @@ function download(name,text,mime){
 
 async function open(it){
   if(it.type==="file"){
-    if(!it.uuid){status("Alter Upload ohne Datei-ID.");return}
-    window.open(`${UC_CDN}/${it.uuid}/`,"_blank","noopener");
-    return;
+    if(it.uuid){window.open(`${UC_CDN}/${it.uuid}/`,"_blank","noopener");return}
+    if(it.dataUrl){const a=document.createElement("a");a.href=it.dataUrl;a.download=it.title||"datei";a.click();return}
+    status("Alter Upload ohne Datei-ID.");return;
   }
   await flush();
   const k=Object.keys(APPS).find(a=>APPS[a][3]===it.type);
@@ -818,16 +818,44 @@ async function upload(files){
     $("#status").textContent="Lädt hoch: "+f.name;
     let uuid="";
     try{
-      const b=new FormData();
-      b.append("UPLOADCARE_PUB_KEY",UC_KEY);
-      b.append("UPLOADCARE_STORE","1");
-      b.append("file",f);
-      const r=await fetch("https://upload.uploadcare.com/base/",{method:"POST",body:b});
-      const raw=await r.text();
-      if(!r.ok)throw new Error(`Uploadcare (${r.status}): ${raw}`);
-      const j=JSON.parse(raw);
-      uuid=j.file||j.results?.file||"";
-      if(!uuid)throw new Error("Uploadcare hat keine Datei-ID zurückgegeben.");
+      let uploaded=false;
+      if(UC_KEY&&!UC_KEY.startsWith("REPLACE_")){
+        const b=new FormData();
+        b.append("UPLOADCARE_PUB_KEY",UC_KEY);
+        b.append("UPLOADCARE_STORE","1");
+        b.append("file",f);
+        const r=await fetch("https://upload.uploadcare.com/base/",{method:"POST",body:b});
+        const raw=await r.text();
+        if(r.ok){
+          const j=JSON.parse(raw);
+          uuid=j.file||j.results?.file||"";
+          uploaded=Boolean(uuid);
+        }else if(r.status!==403){
+          throw new Error(`Uploadcare (${r.status}): ${raw}`);
+        }
+      }
+      if(!uploaded){
+        // Fallback: server-side API route (/api/uploadcare-upload) if configured, otherwise local data URL in Firestore (small files <= 650 KB)
+        try{
+          const fbForm=new FormData();
+          fbForm.append("file",f);
+          if(UC_SECRET)fbForm.append("secret",UC_SECRET);
+          const apiRes=await fetch("/api/uploadcare-upload",{method:"POST",body:fbForm});
+          if(apiRes.ok){
+            const apiJson=await apiRes.json();
+            uuid=apiJson.uuid||apiJson.file||"";
+            uploaded=Boolean(uuid);
+          }
+        }catch{}
+      }
+      if(!uploaded){
+        if(f.size>650*1024)throw new Error("Uploadcare 403 (ungültiger Public Key) – Datei zu groß für Direkt-Fallback (>650 KB). Bitte gültigen Public Key setzen oder /api/uploadcare-upload anlegen.");
+        const dataUrl=await new Promise((res,rej)=>{const rd=new FileReader();rd.onload=()=>res(rd.result);rd.onerror=rej;rd.readAsDataURL(f);});
+        const docRef=await F.addDoc(col(),{type:"file",title:f.name,dataUrl,size:f.size,updated:Date.now()});
+        items.unshift({id:docRef.id,type:"file",title:f.name,dataUrl,size:f.size,updated:Date.now()});
+        toast("Lokal gespeichert (Uploadcare-Key prüfen): "+f.name);
+        continue;
+      }
     }catch(e){fail(e);continue}
     try{
       const docRef=await F.addDoc(col(),{type:"file",title:f.name,uuid,size:f.size,updated:Date.now()});
@@ -867,7 +895,7 @@ function cloudView(){
     $("#files").className=cf.grid?"files":"";
     $("#files").innerHTML=s.map(i=>`
       <div class="${cf.grid?"card":"row"}" data-id="${i.id}">
-        <span class="prev" data-open="${i.id}" tabindex="0">${cf.grid&&i.uuid&&catOf(i)==="img"&&!/svg$/i.test(i.title)?`<img alt="" loading="lazy" src="${UC_CDN}/${i.uuid}/-/preview/400x400/">`:ic(TYPEICON[i.type])}</span>
+        <span class="prev" data-open="${i.id}" tabindex="0">${cf.grid&&catOf(i)==="img"&&!/svg$/i.test(i.title)&&(i.uuid||i.dataUrl)?`<img alt="" loading="lazy" src="${i.uuid?`${UC_CDN}/${i.uuid}/-/preview/400x400/`:i.dataUrl}">`:ic(TYPEICON[i.type])}</span>
         <span class="title" data-open="${i.id}">${esc(i.title)}</span>
         <small>${fmtBytes(i.size)||new Date(i.updated).toLocaleDateString("de-DE")}</small>
         <div>
@@ -937,7 +965,7 @@ let month=new Date();
 const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 function calView(){
   const y=month.getFullYear(),m=month.getMonth(),start=1-(new Date(y,m,1).getDay()+6)%7,today=iso(new Date());
-  const ev=items.filter(i=>i.type==="event").sort((a,b)=>(a.data.date+a.data.start).localeCompare(b.data.date+b.data.start));
+  const ev=items.filter(i=>i.type==="event").sort((a,b)=>((a.data?.date||"")+(a.data?.start||"")).localeCompare((b.data?.date||"")+(b.data?.start||"")));
   const chip=e=>`<div class="ev" data-ev="${e.id}" tabindex="0" style="border-color:${EC[e.data.cat]||"#0a6cff"}">${esc(e.data.start)} ${esc(e.title)}</div>`;
   app.innerHTML=`
     <div class="bar"><h1 class="grow">${month.toLocaleDateString("de-DE",{month:"long",year:"numeric"})}</h1><button id="pm">${ic("chevron-left")}</button><button id="td">Heute</button><button id="nm">${ic("chevron-right")}</button><button class="pri" id="ne">${ic("plus")}Termin</button></div>
