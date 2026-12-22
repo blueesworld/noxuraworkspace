@@ -69,16 +69,22 @@ td input{width:110px;border:0;border-radius:0;background:none;padding:5px 7px}
 
 <script type="module">
 const V="https://www.gstatic.com/firebasejs/10.14.1/firebase-";
-const [A,Au,F,S]=await Promise.all(["app","auth","firestore","storage"].map(n=>import(V+n+".js")));
+const [A,Au,F]=await Promise.all(["app","auth","firestore"].map(n=>import(V+n+".js"))).catch(e=>{
+  document.querySelector("#app").innerHTML='<div class="panel"><h1>Firebase konnte nicht geladen werden</h1><p>Die Chat-Vorschau blockiert Firebase. Lade die Datei herunter und öffne sie über Netlify, Firebase Hosting oder localhost. Passiert es auch dort, prüfe Internetverbindung und Werbeblocker.</p></div>';
+  throw e;
+});
 const fb=A.initializeApp({apiKey:"AIzaSyDwhyIE7rZLwP0F9WvN3VDMkWERwGR6IA0",authDomain:"noxuraworkspace.firebaseapp.com",projectId:"noxuraworkspace",storageBucket:"noxuraworkspace.firebasestorage.app",messagingSenderId:"259965145392",appId:"1:259965145392:web:c6f4a8860adb24bf5d38f5",measurementId:"G-V9N0RB8PEE"});
-const auth=Au.getAuth(fb),db=F.getFirestore(fb),store=S.getStorage(fb);
+const auth=Au.getAuth(fb),db=F.getFirestore(fb);
+const UC_KEY="1cd732a5f5d8e4619a06",UC_CDN="https://450cfy6r6h.ucarecd.net";
+const HINTS={"permission-denied":"Firestore-Regeln fehlen oder sind nicht veröffentlicht.","auth/operation-not-allowed":"Anmeldeart in Firebase unter Authentication aktivieren.","auth/operation-not-supported-in-this-environment":"Seite über http://localhost oder Hosting öffnen, nicht als Datei.","auth/unauthorized-domain":"Diese Domain in Firebase unter Authentication als autorisiert eintragen.","auth/invalid-credential":"E-Mail oder Passwort ist falsch.","auth/email-already-in-use":"Für diese E-Mail gibt es schon ein Konto. Bitte anmelden.","auth/weak-password":"Das Passwort braucht mindestens 6 Zeichen.","auth/invalid-email":"Die E-Mail-Adresse ist ungültig.","auth/popup-blocked":"Bitte Pop-ups für diese Seite erlauben.","unavailable":"Keine Verbindung zu Firebase."};
+const msg=e=>HINTS[e.code]||e.message||e.code
 
 const $=s=>document.querySelector(s),app=$("#app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
 const ic=n=>`<i data-lucide="${n}"></i>`;
 const icons=()=>lucide.createIcons();
 const status=t=>$("#status").textContent=t;
-const fail=e=>{console.error(e);status("Fehler: "+(e.code||e.message))};
+const fail=e=>{console.error(e);status(msg(e))};
 const logo=`<svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="16" r="14" stroke-width="1.5"/><path d="M11 22V10l10 12V10"/></svg>`;
 $("#home").innerHTML=logo+"Noxura";
 
@@ -144,7 +150,7 @@ function home(panel){
   app.querySelectorAll("[data-app]").forEach(b=>b.onclick=()=>list(b.dataset.app));
   bindOpen();
 }
-function bindOpen(){app.querySelectorAll("[data-open]").forEach(s=>{s.onclick=()=>open(items.find(i=>i.id===s.dataset.open));s.onkeydown=e=>e.key==="Enter"&&s.click()})}
+function bindOpen(){app.querySelectorAll("[data-open]").forEach(s=>{s.onclick=()=>open(items.find(i=>i.id===s.dataset.open));s.onkeydown=e=>{if(e.key==="Enter")s.click()}})}
 
 /* Listen und Cloud */
 function list(k){
@@ -155,14 +161,21 @@ function list(k){
   icons();bindOpen();
   if(!cloud)$("#new").onclick=()=>create(type);
   else $("#up").onchange=async e=>{
-    const f=e.target.files[0];if(!f)return;status("Lädt hoch");
-    try{const path=`users/${user.uid}/${Date.now()}_${f.name}`;await S.uploadBytes(S.ref(store,path),f);
-      await F.addDoc(col(),{type:"file",title:f.name,path,updated:Date.now()});await load();status("Hochgeladen");list("cloud")}catch(x){fail(x)}
+    const f=e.target.files[0];if(!f)return;
+    if(f.size>100*1024*1024){status("Maximal 100 MB pro Datei.");return}
+    status("Lädt hoch");
+    try{
+      const body=new FormData();body.append("UPLOADCARE_PUB_KEY",UC_KEY);body.append("UPLOADCARE_STORE","1");body.append("file",f);
+      const r=await fetch("https://upload.uploadcare.com/base/",{method:"POST",body});
+      if(!r.ok)throw new Error("Uploadcare: "+await r.text());
+      const {file:uuid}=await r.json();
+      await F.addDoc(col(),{type:"file",title:f.name,uuid,size:f.size,updated:Date.now()});
+      await load();status("Hochgeladen");list("cloud");
+    }catch(x){fail(x)}
   };
   app.querySelectorAll("[data-del]").forEach(b=>b.onclick=async()=>{
-    const i=items.find(x=>x.id===b.dataset.del);if(!confirm(`„${i.title}“ endgültig löschen?`))return;
-    try{if(i.path)await S.deleteObject(S.ref(store,i.path)).catch(e=>{if(e.code!=="storage/object-not-found")throw e});
-      await F.deleteDoc(ref(i.id));items=items.filter(x=>x!==i);list(k)}catch(e){fail(e)}
+    const i=items.find(x=>x.id===b.dataset.del);if(!confirm(i.type==="file"?`„${i.title}“ aus der Liste entfernen? Die Datei bleibt bei Uploadcare gespeichert.`:`„${i.title}“ endgültig löschen?`))return;
+    try{await F.deleteDoc(ref(i.id));items=items.filter(x=>x!==i);list(k)}catch(e){fail(e)}
   });
 }
 
@@ -175,8 +188,11 @@ function clean(html){
 }
 function download(name,text,mime){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 async function open(it){
-  await flush();
-  if(it.type==="file"){try{window.open(await S.getDownloadURL(S.ref(store,it.path)),"_blank")||status("Bitte Pop-ups erlauben")}catch(e){fail(e)}return}
+  if(it.type!=="file")await flush();
+  if(it.type==="file"){
+    if(!it.uuid){status("Alter Upload ohne Uploadcare-Datei. Bitte neu hochladen.");return}
+    const l=document.createElement("a");l.href=`${UC_CDN}/${it.uuid}/`;l.target="_blank";l.rel="noopener";l.click();return;
+  }
   const k=Object.keys(APPS).find(a=>APPS[a][3]===it.type);
   app.innerHTML=`<div class="bar"><button id="back">${ic("chevron-left")}${APPS[k][0]}</button><input id="title" class="grow" aria-label="Titel oder Betreff" value="${esc(it.title)}"><span id="tools" class="bar" style="margin:0"></span></div><div id="ed"></div>`;
   $("#back").onclick=async()=>{await flush();list(k)};
@@ -213,7 +229,7 @@ const EDIT={
   all.forEach(i=>{
     i.onfocus=()=>i.value=cells[i.dataset.r]||"";
     i.oninput=()=>{cells[i.dataset.r]=i.value;autosave(it)};
-    i.onblur=draw;i.onkeydown=e=>e.key==="Enter"&&i.blur()});
+    i.onblur=draw;i.onkeydown=e=>{if(e.key==="Enter")i.blur()}});
   draw();
   tools.innerHTML=`<button>${ic("download")}CSV</button>`;
   tools.firstChild.onclick=()=>download(it.title+".csv","\ufeff"+Array.from({length:R},(_,n)=>C.map(c=>`"${shown(c+(n+1)).replace(/"/g,'""')}"`).join(";")).join("\n"),"text/csv");
@@ -252,11 +268,11 @@ const EDIT={
 /* Anmeldung */
 function login(){
   app.innerHTML=`<div id="auth" class="panel">${logo}<h1>Noxura Workspace</h1><input id="em" type="email" placeholder="E-Mail" autocomplete="email"><input id="pw" type="password" placeholder="Passwort (mind. 6 Zeichen)"><button class="pri" id="in">Anmelden</button><button id="reg">Konto erstellen</button><button id="gg">Mit Google anmelden</button><small id="err" role="alert"></small></div>`;
-  const run=f=>()=>f().catch(e=>$("#err").textContent="Anmeldung fehlgeschlagen ("+e.code+")");
+  const run=f=>()=>f().catch(e=>$("#err").textContent=msg(e));
   $("#in").onclick=run(()=>Au.signInWithEmailAndPassword(auth,$("#em").value,$("#pw").value));
   $("#reg").onclick=run(()=>Au.createUserWithEmailAndPassword(auth,$("#em").value,$("#pw").value));
   $("#gg").onclick=run(()=>Au.signInWithPopup(auth,new Au.GoogleAuthProvider()));
-  $("#pw").onkeydown=e=>e.key==="Enter"&&$("#in").click();
+  $("#pw").onkeydown=e=>{if(e.key==="Enter")$("#in").click()};
 }
 $("#home").onclick=async()=>{await flush();home()};
 $("#out").onclick=async()=>{await flush();await Au.signOut(auth)};
@@ -269,7 +285,7 @@ Au.onAuthStateChanged(auth,async u=>{
     const snap=await F.getDoc(F.doc(db,"users",u.uid));
     Object.assign(prefs,snap.data()?.prefs);paint();
     try{localStorage.setItem(cacheKey(),JSON.stringify(prefs))}catch{}
-    await load();home();
+    await load();if($("#cz"))home(!$("#custom").hidden);
   }catch(e){fail(e)}
 });
 </script>
