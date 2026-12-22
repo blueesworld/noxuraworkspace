@@ -184,7 +184,7 @@ const fb=A.initializeApp({
   measurementId:"G-V9N0RB8PEE"
 });
 const auth=Au.getAuth(fb),db=F.getFirestore(fb);
-const UC_KEY="1cd732a5f5d8e4619a06",UC_CDN="https://ucarecdn.com";
+const UC_KEY="ca90ab9f5dfd1bb06cbf",UC_CDN="https://ucarecdn.com";
 const PRO_CODE="6226";
 const FREE_QUOTA_GB=25,PRO_QUOTA_GB=530;
 
@@ -213,7 +213,12 @@ function toast(t,ms=2600){
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,ms);
 }
 const status=t=>{$("#status").textContent=t;if(t)toast(t)};
-const fail=e=>{console.error(e);const m=msg(e);$("#status").textContent=m;toast(m,3800)};
+const fail=(e,quiet=false)=>{
+  console.error(e);
+  const m=msg(e);
+  if(!quiet)$("#status").textContent=m;
+  toast(m,3800);
+};
 
 const logo=`<svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="16" r="14" stroke-width="1.5"/><path d="M11 22V10l10 12V10"/></svg>`;
 $("#home").innerHTML=logo+"Noxura";
@@ -287,7 +292,7 @@ const cacheKey=()=>"nx_prefs_"+user.uid;
 function savePrefs(rerender=true){
   try{localStorage.setItem(cacheKey(),JSON.stringify(prefs))}catch{}
   paint();
-  F.setDoc(F.doc(db,"users",user.uid),{prefs,plan:prefs.plan,email:user.email,updated:Date.now()},{merge:true}).catch(fail);
+  F.setDoc(F.doc(db,"users",user.uid),{prefs,plan:prefs.plan,email:user.email,updated:Date.now()},{merge:true}).catch(e=>fail(e,true));
   if(rerender&&$("#cz"))home(!$("#custom").hidden);
 }
 function setPrefs(p){Object.assign(prefs,p);savePrefs(true)}
@@ -303,14 +308,23 @@ function autosave(it){
     try{
       await F.updateDoc(ref(it.id),{title:it.title,data:it.data,updated:it.updated});
       $("#status").textContent="Gespeichert";
-    }catch(e){fail(e)}
+    }catch(e){fail(e,true)}
   };
   timer=setTimeout(flush,750);
 }
 window.addEventListener("beforeunload",e=>{if(flushFn){flush();e.preventDefault()}});
-async function load(){
-  const q=await F.getDocs(F.query(col(),F.orderBy("updated","desc")));
-  items=q.docs.map(d=>({id:d.id,...d.data()}));
+async function load(retries=2){
+  for(let attempt=0;;attempt++){
+    try{
+      const q=await F.getDocs(F.query(col(),F.orderBy("updated","desc")));
+      items=q.docs.map(d=>({id:d.id,...d.data()}));
+      $("#status").textContent="";
+      return;
+    }catch(e){
+      if(attempt>=retries)throw e;
+      await new Promise(r=>setTimeout(r,600*(attempt+1)));
+    }
+  }
 }
 async function create(type,init,title="Unbenannt"){
   const defaults={
@@ -802,16 +816,22 @@ async function upload(files){
     const nextUsed=usedBytes()+f.size;
     if(nextUsed>quotaBytes()){status("Speicherlimit erreicht. Code 6226 für 530 GB nutzen.");break}
     $("#status").textContent="Lädt hoch: "+f.name;
+    let uuid="";
     try{
       const b=new FormData();
       b.append("UPLOADCARE_PUB_KEY",UC_KEY);
       b.append("UPLOADCARE_STORE","1");
       b.append("file",f);
       const r=await fetch("https://upload.uploadcare.com/base/",{method:"POST",body:b});
-      if(!r.ok)throw new Error("Uploadcare: "+await r.text());
-      const j=await r.json();
-      const uuid=j.file;
-      await F.addDoc(col(),{type:"file",title:f.name,uuid,size:f.size,updated:Date.now()});
+      const raw=await r.text();
+      if(!r.ok)throw new Error(`Uploadcare (${r.status}): ${raw}`);
+      const j=JSON.parse(raw);
+      uuid=j.file||j.results?.file||"";
+      if(!uuid)throw new Error("Uploadcare hat keine Datei-ID zurückgegeben.");
+    }catch(e){fail(e);continue}
+    try{
+      const docRef=await F.addDoc(col(),{type:"file",title:f.name,uuid,size:f.size,updated:Date.now()});
+      items.unshift({id:docRef.id,type:"file",title:f.name,uuid,size:f.size,updated:Date.now()});
       toast("Hochgeladen: "+f.name);
     }catch(e){fail(e)}
   }
