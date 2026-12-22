@@ -55,6 +55,21 @@ td input{width:110px;border:0;border-radius:0;background:none;padding:5px 7px}
 #show{position:fixed;inset:0;z-index:9;background:#000;color:#fff;display:flex;flex-direction:column;justify-content:center;padding:10vw;white-space:pre-wrap}
 #show h2{font-size:6vw}#show p{font-size:2.6vw}
 @media(max-width:600px){.pres{grid-template-columns:1fr}.hide{display:none}header{padding:8px}}
+.split{display:grid;grid-template-columns:200px minmax(0,1fr);gap:16px;align-items:start}
+nav{display:grid;gap:6px}nav button small{margin-left:auto;color:inherit}
+.files{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:14px;padding:8px;display:grid;gap:4px;min-width:0}
+.card>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.card .prev{display:grid;place-items:center;aspect-ratio:4/3;background:var(--line);border-radius:8px}
+.card img{width:100%;height:100%;object-fit:cover}.card .prev svg{width:36px;height:36px}
+.row .prev{flex:none}.card button,.row div button{padding:5px 8px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));padding:8px;text-align:center}
+.day{min-height:92px;border-top:1px solid var(--line);padding:4px;cursor:pointer;text-align:left}
+.dim{opacity:.4}.now{background:var(--acc);color:#fff;border-radius:99px;padding:1px 7px}
+.ev{font-size:12px;border-left:3px solid;padding-left:5px;margin-top:3px;overflow:hidden;white-space:nowrap;cursor:pointer}
+dialog{margin:auto}dialog::backdrop{background:#0006}
+@media(max-width:700px){.split{grid-template-columns:1fr}nav{display:flex;overflow:auto}.day{min-height:64px}}
+@media print{header,.bar,small{display:none!important}.doc{border:0;box-shadow:none}}
 </style>
 </head>
 <body>
@@ -88,7 +103,7 @@ const fail=e=>{console.error(e);status(msg(e))};
 const logo=`<svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="16" r="14" stroke-width="1.5"/><path d="M11 22V10l10 12V10"/></svg>`;
 $("#home").innerHTML=logo+"Noxura";
 
-const APPS={cloud:["Cloud","cloud","#2f8cff","file"],writer:["Writer","file-text","#e8833a","doc"],calc:["Calc","table-2","#23a566","sheet"],presenter:["Presenter","presentation","#8b5cf6","deck"],mail:["Mail","mail","#1d9bd1","mail"]};
+const APPS={cloud:["Cloud","cloud","#2f8cff","file"],writer:["Writer","file-text","#e8833a","doc"],calc:["Calc","table-2","#23a566","sheet"],presenter:["Presenter","presentation","#8b5cf6","deck"],mail:["Mail","mail","#1d9bd1","mail"],calendar:["Kalender","calendar","#e0457b","event"]};
 const NAMES={...Object.fromEntries(Object.entries(APPS).map(([k,v])=>[k,v[0]])),recent:"Zuletzt bearbeitet",clock:"Datum"};
 const THEMES={"Classic Light":["#f5f5f7",0],"Midnight Dark":["#0d1020",1],"Ocean Blue":["#dcecf8",0],"Slate Graphite":["#2b2f36",1],"Warm Sand":["#efe6d8",0],"Emerald":["#0f3b30",1],"Violet":["#2c2150",1],"Morgenverlauf":["linear-gradient(135deg,#e3eeff,#fbe9ef)",0],"Nachtverlauf":["linear-gradient(135deg,#101a33,#3a2450)",1]};
 const DEF={theme:"Classic Light",accent:"#0a6cff",order:Object.keys(NAMES),off:[]};
@@ -120,18 +135,19 @@ function autosave(it){
 }
 window.addEventListener("beforeunload",e=>{if(flushFn){flush();e.preventDefault()}});
 async function load(){const q=await F.getDocs(F.query(col(),F.orderBy("updated","desc")));items=q.docs.map(d=>({id:d.id,...d.data()}))}
-async function create(type){
-  const data={doc:"",sheet:{},deck:[{t:"Titel",b:""}],mail:{to:"",body:""}}[type];
-  const it={type,title:"Unbenannt",data,updated:Date.now()};
+async function create(type,init,title="Unbenannt"){
+  const data=init||{doc:"",sheet:{},deck:[{t:"Titel",b:""}],mail:{to:"",body:""}}[type];
+  const it={type,title,data,updated:Date.now()};
   try{it.id=(await F.addDoc(col(),it)).id;items.unshift(it);open(it)}catch(e){fail(e)}
 }
 
 /* Startseite */
 function home(panel){
+  prefs.order=[...new Set([...prefs.order,...Object.keys(NAMES)])];
   const tiles=prefs.order.filter(k=>!prefs.off.includes(k)).map(k=>{
     if(APPS[k])return `<button class="panel tile" data-app="${k}"><span class="ico" style="--c:${APPS[k][2]}">${ic(APPS[k][1])}</span><b>${APPS[k][0]}</b></button>`;
     if(k==="clock")return `<div class="panel tile"><small>${new Date().toLocaleDateString("de-DE",{weekday:"long"})}</small><h1>${new Date().toLocaleDateString("de-DE",{day:"numeric",month:"long"})}</h1></div>`;
-    return `<div class="panel"><b>${NAMES[k]}</b>${items.slice(0,4).map(i=>`<div class="row"><span data-open="${i.id}" tabindex="0">${esc(i.title)}</span></div>`).join("")||'<p class="mut">Noch keine Dateien.</p>'}</div>`;
+    return `<div class="panel"><b>${NAMES[k]}</b>${items.filter(i=>TYPEICON[i.type]).slice(0,4).map(i=>`<div class="row"><span data-open="${i.id}" tabindex="0">${esc(i.title)}</span></div>`).join("")||'<p class="mut">Noch keine Dateien.</p>'}</div>`;
   }).join("");
   app.innerHTML=`<div class="bar"><h1 class="grow">Hallo, ${esc(user.displayName||user.email.split("@")[0])}</h1><button id="cz">${ic("sliders-horizontal")}Anpassen</button></div>
   <div id="custom" class="panel" ${panel?"":"hidden"}>
@@ -154,6 +170,7 @@ function bindOpen(){app.querySelectorAll("[data-open]").forEach(s=>{s.onclick=()
 
 /* Listen und Cloud */
 function list(k){
+  if(VIEWS[k])return VIEWS[k]();
   const [name,,,type]=APPS[k],cloud=k==="cloud";
   const shown=items.filter(i=>cloud||i.type===type);
   app.innerHTML=`<div class="bar"><h1 class="grow">${name}</h1>${cloud?`<label class="btn pri">${ic("upload")}Datei hochladen<input type="file" id="up" hidden></label>`:`<button class="pri" id="new">${ic("plus")}Neu</button>`}</div>
@@ -183,7 +200,9 @@ function list(k){
 function clean(html){
   const d=new DOMParser().parseFromString(html,"text/html");
   d.querySelectorAll("script,iframe,object,embed,style,link,meta,form").forEach(n=>n.remove());
-  d.body.querySelectorAll("*").forEach(n=>[...n.attributes].forEach(a=>n.removeAttribute(a.name)));
+  d.body.querySelectorAll("*").forEach(n=>[...n.attributes].forEach(a=>{
+    const ok=(a.name==="style"&&/^text-align: ?(left|center|right);?$/.test(a.value))||(a.name==="href"&&a.value.startsWith("https://"));
+    if(!ok)n.removeAttribute(a.name)}));
   return d.body.innerHTML;
 }
 function download(name,text,mime){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
@@ -203,12 +222,14 @@ const EDIT={
  doc(it,ed,tools){
   ed.innerHTML=`<div class="doc" contenteditable="true">${clean(it.data)}</div>`;
   const d=ed.firstChild;
-  d.oninput=()=>{it.data=d.innerHTML;autosave(it)};
+  const count=document.createElement("small");ed.append(count);
+  const words=()=>count.textContent=(d.innerText.trim().split(/\s+/).filter(Boolean).length)+" Wörter";words();
+  d.oninput=()=>{it.data=d.innerHTML;words();autosave(it)};
   d.onpaste=e=>{e.preventDefault();document.execCommand("insertText",false,e.clipboardData.getData("text/plain"))};
-  [["bold","bold"],["italic","italic"],["underline","underline"],["formatBlock","heading-2","h2"],["formatBlock","pilcrow","p"],["insertUnorderedList","list"],["export","download"]].forEach(([c,i,v])=>{
+  [["bold","bold"],["italic","italic"],["underline","underline"],["formatBlock","heading-2","h2"],["formatBlock","pilcrow","p"],["formatBlock","heading-1","h1"],["insertOrderedList","list-ordered"],["justifyLeft","align-left"],["justifyCenter","align-center"],["justifyRight","align-right"],["undo","undo-2"],["redo","redo-2"],["print","printer"],["insertUnorderedList","list"],["export","download"]].forEach(([c,i,v])=>{
     const b=document.createElement("button");b.innerHTML=ic(i);b.title=b.ariaLabel=c;
     b.onmousedown=e=>e.preventDefault();
-    b.onclick=()=>c==="export"?download(it.title+".html",`<meta charset="utf-8">${clean(it.data)}`,"text/html"):document.execCommand(c,false,v);
+    b.onclick=()=>c==="print"?print():c==="export"?download(it.title+".html",`<meta charset="utf-8">${clean(it.data)}`,"text/html"):document.execCommand(c,false,v);
     tools.append(b)});
  },
  sheet(it,ed,tools){
@@ -217,8 +238,10 @@ const EDIT={
   function calc(r,seen=new Set()){
     const raw=cells[r]||"";if(raw[0]!=="=")return raw.replace(",",".");
     if(seen.has(r))throw 0;seen=new Set(seen).add(r);
-    let x=raw.slice(1).toUpperCase().replace(/,/g,".").replace(/(SUMME|SUM)\(([A-H])(\d+):([A-H])(\d+)\)/g,(_,f,a,b,c,d)=>{
-      let s=0;for(const col of C.slice(C.indexOf(a),C.indexOf(c)+1))for(let n=+b;n<=Math.min(+d,R);n++){const v=calc(col+n,seen);if(v!==""&&!isNaN(v))s+=+v}return `(${s})`});
+    let x=raw.slice(1).toUpperCase().replace(/,/g,".").replace(/(SUMME|SUM|MITTELWERT|MIN|MAX|ANZAHL)\(([A-H])(\d+):([A-H])(\d+)\)/g,(_,f,a,b,c,d)=>{
+      const l=[];for(const col of C.slice(C.indexOf(a),C.indexOf(c)+1))for(let n=+b;n<=Math.min(+d,R);n++){const v=calc(col+n,seen);if(v!==""&&!isNaN(v))l.push(+v)}
+      const sum=l.reduce((p,q)=>p+q,0);
+      return `(${f==="ANZAHL"?l.length:!l.length?0:f==="MIN"?Math.min(...l):f==="MAX"?Math.max(...l):f==="MITTELWERT"?sum/l.length:sum})`});
     x=x.replace(/[A-H]\d+/g,m=>`(${num(m,seen)})`);
     if(!/^[\d+\-*/(). ]+$/.test(x))throw 0;
     const out=Function(`return ${x}`)();if(!isFinite(out))throw 0;return +out.toFixed(10);
@@ -242,8 +265,10 @@ const EDIT={
     $("#st").oninput=e=>{s[n].t=e.target.value;ed.querySelector(".thumb.on").textContent=`${n+1}. ${s[n].t}`;autosave(it)};
     $("#sb").oninput=e=>{s[n].b=e.target.value;autosave(it)};
   }
-  tools.innerHTML=`<button id="add">${ic("plus")}Folie</button><button id="rm" aria-label="Folie löschen">${ic("trash-2")}</button><button id="play" class="pri">${ic("play")}Präsentieren</button>`;
+  tools.innerHTML=`<button id="add">${ic("plus")}Folie</button><button id="dup" aria-label="Folie duplizieren">${ic("copy")}</button><button id="mv" aria-label="Folie nach oben">${ic("arrow-up")}</button><button id="rm" aria-label="Folie löschen">${ic("trash-2")}</button><button id="play" class="pri">${ic("play")}Präsentieren</button>`;
   $("#add").onclick=()=>{s.splice(++n,0,{t:"",b:""});draw();autosave(it)};
+  $("#dup").onclick=()=>{s.splice(n+1,0,{...s[n]});n++;draw();autosave(it)};
+  $("#mv").onclick=()=>{if(n){[s[n-1],s[n]]=[s[n],s[n-1]];n--;draw();autosave(it)}};
   $("#rm").onclick=()=>{if(s.length>1){s.splice(n,1);n=Math.max(0,n-1);draw();autosave(it)}};
   $("#play").onclick=()=>{
     const o=$("#show");let p=n;
@@ -264,6 +289,137 @@ const EDIT={
   tools.firstChild.onclick=()=>location.href=`mailto:${encodeURIComponent(it.data.to).replace("%40","@")}?subject=${encodeURIComponent(it.title)}&body=${encodeURIComponent(it.data.body)}`;
  }
 };
+
+/* Zusatz: Cloud, Mail, Kalender */
+const TYPEICON={doc:"file-text",sheet:"table-2",deck:"presentation",file:"file"};
+const CATS={all:["Alle","layers"],fav:["Favoriten","star"],img:["Bilder","image"],vid:["Videos","film"],aud:["Audio","music"],doc:["Dokumente","file-text"],sheet:["Tabellen","table-2"],deck:["Präsentationen","presentation"],other:["Sonstige","archive"]};
+function catOf(i){
+  if(i.type!=="file")return i.type;
+  const x=i.title.split(".").pop().toLowerCase();
+  return Object.entries({img:"jpg jpeg png gif webp svg heic",vid:"mp4 mov webm mkv avi",aud:"mp3 wav ogg m4a flac",doc:"pdf doc docx txt md odt",sheet:"xls xlsx csv ods",deck:"ppt pptx odp"}).find(([,v])=>v.split(" ").includes(x))?.[0]||"other";
+}
+const size=n=>!n?"":n<1048576?Math.ceil(n/1024)+" KB":(n/1048576).toFixed(1)+" MB";
+let cf={cat:"all",q:"",grid:true,sort:"updated"};
+async function upload(files){
+  for(const f of files){
+    if(f.size>100*1048576){status(f.name+": maximal 100 MB");continue}
+    status("Lädt hoch: "+f.name);
+    try{const b=new FormData();b.append("UPLOADCARE_PUB_KEY",UC_KEY);b.append("UPLOADCARE_STORE","1");b.append("file",f);
+      const r=await fetch("https://upload.uploadcare.com/base/",{method:"POST",body:b});
+      if(!r.ok)throw new Error("Uploadcare: "+await r.text());
+      await F.addDoc(col(),{type:"file",title:f.name,uuid:(await r.json()).file,size:f.size,updated:Date.now()});status("Hochgeladen");
+    }catch(e){fail(e)}
+  }
+  await load();if($("#drop"))cloudView();
+}
+function cloudView(){
+  const all=items.filter(i=>TYPEICON[i.type]);
+  const inCat=(i,c)=>c==="all"||(c==="fav"?i.fav:catOf(i)===c);
+  app.innerHTML=`<div class="bar"><h1 class="grow">Cloud</h1><small>${all.filter(i=>i.size).length} Uploads, ${size(all.reduce((a,i)=>a+(i.size||0),0))||"0 KB"}</small><label class="btn pri">${ic("upload")}Hochladen<input type="file" id="up" multiple hidden></label></div>
+  <div class="split"><nav>${Object.entries(CATS).map(([k,[n,i]])=>`<button data-cat="${k}" class="${cf.cat===k?"pri":""}">${ic(i)}${n}<small>${all.filter(x=>inCat(x,k)).length}</small></button>`).join("")}</nav>
+  <section id="drop" class="panel"><div class="bar"><input id="q" class="grow" placeholder="Suchen" aria-label="Suchen" value="${esc(cf.q)}"><select id="so" aria-label="Sortierung"><option value="updated">Neueste</option><option value="title">Name</option><option value="size">Größe</option></select><button id="view" aria-label="Ansicht wechseln">${ic(cf.grid?"list":"layout-grid")}</button></div><div id="files"></div></section></div>`;
+  const draw=()=>{
+    const s=all.filter(i=>inCat(i,cf.cat)&&i.title.toLowerCase().includes(cf.q.toLowerCase())).sort((a,b)=>cf.sort==="title"?a.title.localeCompare(b.title):(b[cf.sort]||0)-(a[cf.sort]||0));
+    $("#files").className=cf.grid?"files":"";
+    $("#files").innerHTML=s.map(i=>`<div class="${cf.grid?"card":"row"}" data-id="${i.id}"><span class="prev" data-open="${i.id}" tabindex="0">${cf.grid?(i.uuid&&catOf(i)==="img"&&!/svg$/i.test(i.title)?`<img alt="" loading="lazy" src="${UC_CDN}/${i.uuid}/-/preview/400x400/">`:ic(TYPEICON[i.type])):ic(TYPEICON[i.type])}</span><span data-open="${i.id}">${esc(i.title)}</span><small>${size(i.size)||new Date(i.updated).toLocaleDateString("de-DE")}</small><div><button data-a="fav" class="${i.fav?"pri":""}" aria-label="Favorit">${ic("star")}</button><button data-a="ren" aria-label="Umbenennen">${ic("pencil")}</button><button data-a="del" aria-label="Löschen">${ic("trash-2")}</button></div></div>`).join("")||'<p class="mut">Nichts gefunden. Zieh Dateien hierher, um sie hochzuladen.</p>';
+    icons();bindOpen();
+    app.querySelectorAll("[data-a]").forEach(b=>b.onclick=async()=>{
+      const i=items.find(x=>x.id===b.closest("[data-id]").dataset.id),a=b.dataset.a;
+      try{
+        if(a==="del"){if(!confirm(`„${i.title}“ aus Noxura entfernen?`))return;await F.deleteDoc(ref(i.id));items=items.filter(x=>x!==i)}
+        else{const p=a==="fav"?{fav:!i.fav}:{title:prompt("Neuer Name",i.title)?.trim()};if(a==="ren"&&!p.title)return;await F.updateDoc(ref(i.id),p);Object.assign(i,p)}
+        cloudView();
+      }catch(e){fail(e)}
+    });
+  };
+  app.querySelectorAll("[data-cat]").forEach(b=>b.onclick=()=>{cf.cat=b.dataset.cat;cloudView()});
+  $("#q").oninput=e=>{cf.q=e.target.value;draw()};
+  $("#so").value=cf.sort;$("#so").onchange=e=>{cf.sort=e.target.value;draw()};
+  $("#view").onclick=()=>{cf.grid=!cf.grid;cloudView()};
+  $("#up").onchange=e=>upload([...e.target.files]);
+  $("#drop").ondragover=e=>e.preventDefault();
+  $("#drop").ondrop=e=>{e.preventDefault();upload([...e.dataTransfer.files])};
+  draw();
+}
+
+let box="in";
+async function mailView(){
+  app.innerHTML=`<div class="bar" id="mv"><h1 class="grow">Mail</h1><button id="ref">${ic("refresh-cw")}Aktualisieren</button><button class="pri" id="new">${ic("pen-line")}Verfassen</button></div><div class="bar">${[["in","Posteingang"],["out","Gesendet"],["draft","Entwürfe"]].map(([k,n])=>`<button data-box="${k}" class="${box===k?"pri":""}">${n}</button>`).join("")}</div><div class="panel" id="ml"><p class="mut">Lädt</p></div>`;
+  const root=$("#mv"),el=$("#ml");icons();
+  $("#new").onclick=()=>create("mail");$("#ref").onclick=mailView;
+  app.querySelectorAll("[data-box]").forEach(b=>b.onclick=()=>{box=b.dataset.box;mailView()});
+  if(box==="draft"){
+    el.innerHTML=items.filter(i=>i.type==="mail").map(i=>`<div class="row"><span data-open="${i.id}" tabindex="0">${esc(i.title)}</span><small>${esc(i.data.to)}</small></div>`).join("")||'<p class="mut">Keine Entwürfe.</p>';
+    return bindOpen();
+  }
+  if(box==="in"&&!user.emailVerified){
+    el.innerHTML='<p>Bestätige deine E-Mail-Adresse, um Nachrichten zu empfangen.</p><div class="bar"><button id="vs">Link senden</button><button id="vc">Ich habe bestätigt</button></div>';
+    $("#vs").onclick=()=>Au.sendEmailVerification(user).then(()=>status("Link gesendet")).catch(fail);
+    $("#vc").onclick=async()=>{await user.reload();await user.getIdToken(true);mailView()};
+    return;
+  }
+  try{
+    const q=await F.getDocs(F.query(F.collection(db,"mails"),box==="in"?F.where("to","==",user.email):F.where("fromUid","==",user.uid)));
+    if(!root.isConnected||!el.isConnected)return;
+    const m=q.docs.map(d=>({id:d.id,...d.data()})).filter(x=>!x.hidden.includes(user.uid)).sort((a,b)=>b.at-a.at);
+    el.innerHTML=m.map((x,n)=>`<div class="row"><span data-n="${n}" tabindex="0" style="font-weight:${box==="in"&&!x.read?600:400}">${esc(box==="in"?x.from:x.to)}: ${esc(x.subject)}</span><small class="hide">${new Date(x.at).toLocaleString("de-DE")}</small></div>`).join("")||'<p class="mut">Keine Nachrichten.</p>';
+    el.querySelectorAll("[data-n]").forEach(s=>{s.onkeydown=e=>{if(e.key==="Enter")s.click()};s.onclick=()=>{
+      const x=m[s.dataset.n],d=F.doc(db,"mails",x.id);
+      if(box==="in"&&!x.read)F.updateDoc(d,{read:true}).catch(fail);
+      el.innerHTML=`<h2>${esc(x.subject)}</h2><small>Von ${esc(x.from)} an ${esc(x.to)}</small><p style="white-space:pre-wrap;margin:20px 0">${esc(x.body)}</p><div class="bar"><button id="re">${ic("reply")}Antworten</button><button id="md">${ic("trash-2")}Löschen</button></div>`;icons();
+      $("#re").onclick=async()=>{await create("mail",{to:box==="in"?x.from:x.to,body:"\n\n---\n"+x.body},"Re: "+x.subject)};
+      $("#md").onclick=()=>F.updateDoc(d,{hidden:F.arrayUnion(user.uid)}).then(mailView).catch(fail);
+    }});
+  }catch(e){fail(e)}
+}
+const oldMail=EDIT.mail;
+EDIT.mail=(it,ed,tools)=>{
+  oldMail(it,ed,tools);
+  ed.querySelector("small").textContent="Das Titelfeld ist der Betreff. „Senden“ erreicht Noxura-Konten, „Extern“ öffnet dein Mailprogramm.";
+  tools.firstChild.className="";tools.firstChild.innerHTML=ic("external-link")+"Extern";
+  const b=document.createElement("button");b.className="pri";b.innerHTML=ic("send")+"Senden";tools.append(b);
+  b.onclick=async()=>{
+    const to=it.data.to.trim().toLowerCase();if(!/^\S+@\S+\.\S+$/.test(to)){status("Empfänger-Adresse prüfen");return}
+    b.disabled=true;
+    try{await flush();await F.addDoc(F.collection(db,"mails"),{fromUid:user.uid,from:user.email,to,subject:it.title,body:it.data.body,at:Date.now(),read:false,hidden:[]});
+      await F.deleteDoc(ref(it.id));items=items.filter(x=>x!==it);status("Gesendet");box="out";mailView()}catch(e){b.disabled=false;fail(e)}
+  };
+};
+
+const EC={Privat:"#0a6cff",Arbeit:"#8b5cf6",Wichtig:"#e0457b",Freizeit:"#168a5b"};
+let month=new Date();
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+function calView(){
+  const y=month.getFullYear(),m=month.getMonth(),start=1-(new Date(y,m,1).getDay()+6)%7,today=iso(new Date());
+  const ev=items.filter(i=>i.type==="event").sort((a,b)=>(a.data.date+a.data.start).localeCompare(b.data.date+b.data.start));
+  const chip=e=>`<div class="ev" data-ev="${e.id}" tabindex="0" style="border-color:${EC[e.data.cat]}">${esc(e.data.start)} ${esc(e.title)}</div>`;
+  app.innerHTML=`<div class="bar"><h1 class="grow">${month.toLocaleDateString("de-DE",{month:"long",year:"numeric"})}</h1><button id="pm" aria-label="Voriger Monat">${ic("chevron-left")}</button><button id="td">Heute</button><button id="nm" aria-label="Nächster Monat">${ic("chevron-right")}</button><button class="pri" id="ne">${ic("plus")}Termin</button></div>
+  <div class="panel cal">${"Mo Di Mi Do Fr Sa So".split(" ").map(d=>`<b>${d}</b>`).join("")}${Array.from({length:42},(_,n)=>{const d=new Date(y,m,start+n),k=iso(d);return `<div class="day ${d.getMonth()!==m?"dim":""}" data-day="${k}"><span class="${k===today?"now":""}">${d.getDate()}</span>${ev.filter(e=>e.data.date===k).map(chip).join("")}</div>`}).join("")}</div>
+  <div class="panel" style="margin-top:16px"><b>Anstehend</b>${ev.filter(e=>e.data.date>=today).slice(0,6).map(e=>`<div class="row"><small>${e.data.date.split("-").reverse().join(".")}</small><span>${chip(e)}</span></div>`).join("")||'<p class="mut">Keine anstehenden Termine.</p>'}</div>
+  <dialog id="dlg" class="doc" style="min-height:0;padding:22px;width:min(420px,92vw)"></dialog>`;
+  icons();
+  const edit=(e,day)=>{
+    const v=e?.data||{date:day||today,start:"09:00",end:"10:00",cat:"Privat",note:""},d=$("#dlg");
+    d.innerHTML=`<form method="dialog" style="display:grid;gap:10px"><input name="t" required placeholder="Titel" value="${esc(e?.title)}"><input name="date" type="date" required value="${v.date}"><div class="bar" style="margin:0"><input name="start" type="time" value="${v.start}" aria-label="Beginn"><input name="end" type="time" value="${v.end}" aria-label="Ende"></div><select name="cat">${Object.keys(EC).map(c=>`<option ${c===v.cat?"selected":""}>${c}</option>`).join("")}</select><textarea name="note" placeholder="Notiz">${esc(v.note)}</textarea><div class="bar" style="margin:0"><button class="pri" value="save">Speichern</button><button value="x" formnovalidate>Abbrechen</button>${e?'<button value="del" formnovalidate>Löschen</button>':""}</div></form>`;
+    d.returnValue="";d.showModal();
+    d.onclose=async()=>{
+      const a=d.returnValue,f=d.querySelector("form").elements;
+      try{
+        if(a==="del"){await F.deleteDoc(ref(e.id));items=items.filter(x=>x!==e)}
+        else if(a==="save"){
+          const n={type:"event",title:f.t.value,updated:Date.now(),data:{date:f.date.value,start:f.start.value,end:f.end.value,cat:f.cat.value,note:f.note.value}};
+          if(e){await F.updateDoc(ref(e.id),n);Object.assign(e,n)}else items.push({...n,id:(await F.addDoc(col(),n)).id});
+        }else return;
+        calView();
+      }catch(x){fail(x)}
+    };
+  };
+  const move=n=>{month=new Date(y,m+n,1);calView()};
+  $("#pm").onclick=()=>move(-1);$("#nm").onclick=()=>move(1);$("#td").onclick=()=>{month=new Date();calView()};$("#ne").onclick=()=>edit();
+  app.querySelectorAll("[data-day]").forEach(c=>c.onclick=()=>edit(null,c.dataset.day));
+  app.querySelectorAll("[data-ev]").forEach(c=>{c.onclick=x=>{x.stopPropagation();edit(ev.find(e=>e.id===c.dataset.ev))};c.onkeydown=x=>{if(x.key==="Enter")c.click()}});
+}
+const VIEWS={cloud:cloudView,mail:mailView,calendar:calView};
 
 /* Anmeldung */
 function login(){
