@@ -184,7 +184,7 @@ const fb=A.initializeApp({
   measurementId:"G-V9N0RB8PEE"
 });
 const auth=Au.getAuth(fb),db=F.getFirestore(fb);
-const UC_KEY="ca90ab9f5dfd1bb06cbf",UC_SECRET="",UC_CDN="https://ucarecdn.com";
+const UC_KEY="1cd732a5f5d8e4619a06",UC_SECRET="",UC_CDN="https://450cfy6r6h.ucarecd.net";
 const PRO_CODE="6226";
 const FREE_QUOTA_GB=25,PRO_QUOTA_GB=530;
 
@@ -306,7 +306,13 @@ function autosave(it){
   flushFn=async()=>{
     it.updated=Date.now();
     try{
-      await F.updateDoc(ref(it.id),{title:it.title,data:it.data,updated:it.updated});
+      if(it._local){
+        const docRef=await F.addDoc(col(),{type:it.type,title:it.title,data:it.data,updated:it.updated});
+        it.id=docRef.id;
+        delete it._local;
+      }else{
+        await F.updateDoc(ref(it.id),{title:it.title,data:it.data,updated:it.updated});
+      }
       $("#status").textContent="Gespeichert";
     }catch(e){fail(e,true)}
   };
@@ -334,13 +340,19 @@ async function create(type,init,title="Unbenannt"){
     mail:{to:"",body:""},
     event:{date:iso(new Date()),start:"09:00",end:"10:00",cat:"Privat",note:""}
   };
-  const data=init??defaults[type]??{};
-  const it={type,title,data,updated:Date.now()};
+  const data=structuredClone(init??defaults[type]??{});
+  const it={id:"local_"+Date.now()+"_"+Math.random().toString(36).slice(2,7),type,title,data,updated:Date.now(),_local:true};
+  items.unshift(it);
+  open(it);
   try{
-    it.id=(await F.addDoc(col(),it)).id;
-    items.unshift(it);
-    open(it);
-  }catch(e){fail(e)}
+    const docRef=await F.addDoc(col(),{type,title,data,updated:it.updated});
+    it.id=docRef.id;
+    delete it._local;
+    $("#status").textContent="Gespeichert";
+  }catch(e){
+    fail(e,true);
+    $("#status").textContent="Lokal (Offline/Regeln)";
+  }
 }
 
 /* Startseite + Widgets */
@@ -535,7 +547,7 @@ function download(name,text,mime){
 
 async function open(it){
   if(it.type==="file"){
-    if(it.uuid){window.open(`${UC_CDN}/${it.uuid}/`,"_blank","noopener");return}
+    if(it.uuid){const base=(it.cdn||UC_CDN).replace(/\/$/,"");window.open(`${base}/${it.uuid}/`,"_blank","noopener");return}
     if(it.dataUrl){const a=document.createElement("a");a.href=it.dataUrl;a.download=it.title||"datei";a.click();return}
     status("Alter Upload ohne Datei-ID.");return;
   }
@@ -617,7 +629,7 @@ const EDIT={
       });
       expr=expr.replace(/[A-J]\d+/g,m=>`(${num(m,seen)})`);
       if(!/^[\d+\-*/().\s]+$/.test(expr))throw 0;
-      const out=Function(`return ${expr}`)();
+      const out=new Function(`"use strict";return (${expr})`)();
       if(!isFinite(out))throw 0;
       return +out.toFixed(10);
     }
@@ -875,6 +887,7 @@ function cloudView(){
     <div class="bar">
       <h1 class="grow">Cloud</h1>
       <small>${all.filter(i=>i.size).length} Uploads · ${fmtBytes(usedBytes())} / ${prefs.plan==="pro"?PRO_QUOTA_GB:FREE_QUOTA_GB} GB</small>
+      <button class="btn" id="ucImport" title="Uploadcare-UUID hinzufügen">${ic("link")}UUID</button>
       <label class="btn pri">${ic("upload")}Hochladen<input type="file" id="up" multiple hidden></label>
     </div>
     <div class="split">
@@ -895,7 +908,7 @@ function cloudView(){
     $("#files").className=cf.grid?"files":"";
     $("#files").innerHTML=s.map(i=>`
       <div class="${cf.grid?"card":"row"}" data-id="${i.id}">
-        <span class="prev" data-open="${i.id}" tabindex="0">${cf.grid&&catOf(i)==="img"&&!/svg$/i.test(i.title)&&(i.uuid||i.dataUrl)?`<img alt="" loading="lazy" src="${i.uuid?`${UC_CDN}/${i.uuid}/-/preview/400x400/`:i.dataUrl}">`:ic(TYPEICON[i.type])}</span>
+        <span class="prev" data-open="${i.id}" tabindex="0">${cf.grid&&catOf(i)==="img"&&!/svg$/i.test(i.title)&&(i.uuid||i.dataUrl)?`<img alt="" loading="lazy" src="${i.uuid?`${(i.cdn||UC_CDN).replace(/\/$/,"")}/${i.uuid}/-/preview/400x400/`:i.dataUrl}">`:ic(TYPEICON[i.type])}</span>
         <span class="title" data-open="${i.id}">${esc(i.title)}</span>
         <small>${fmtBytes(i.size)||new Date(i.updated).toLocaleDateString("de-DE")}</small>
         <div>
@@ -920,6 +933,18 @@ function cloudView(){
   $("#so").value=cf.sort;$("#so").onchange=e=>{cf.sort=e.target.value;draw()};
   $("#view").onclick=()=>{cf.grid=!cf.grid;cloudView()};
   $("#up").onchange=e=>{upload(e.target.files);e.target.value=""};
+  $("#ucImport").onclick=async()=>{
+    const raw=(prompt("Uploadcare Datei-UUID oder CDN-URL einfügen:")||"").trim();
+    if(!raw)return;
+    const m=raw.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    if(!m){toast("Keine gültige UUID erkannt.");return}
+    const uuid=m[0];
+    const title=(prompt("Dateiname:",`uploadcare-${uuid.slice(0,8)}`)||`uploadcare-${uuid.slice(0,8)}`).trim();
+    const docRef=await F.addDoc(col(),{type:"file",title,uuid,cdn:UC_CDN,size:0,updated:Date.now()});
+    items.unshift({id:docRef.id,type:"file",title,uuid,cdn:UC_CDN,size:0,updated:Date.now()});
+    toast("Datei verknüpft!");
+    cloudView();
+  };
   $("#drop").ondragover=e=>e.preventDefault();
   $("#drop").ondrop=e=>{e.preventDefault();upload(e.dataTransfer.files)};
   draw();
